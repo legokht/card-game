@@ -1535,6 +1535,7 @@ export interface Handlers {
   onUseSynergy: (target: ElementType) => void;
   onRestart: () => void;
   onHelp: () => void;
+  onTitle: () => void;
 }
 
 function fateView(): string {
@@ -1967,6 +1968,7 @@ export function render(root: HTMLElement, state: GameState, handlers: Handlers):
       <div class="top__actions">
         <button id="help" class="ghost" type="button">도움말</button>
         <button id="restart" class="ghost" type="button">처음부터</button>
+        <button id="to-title" class="ghost" type="button">타이틀</button>
       </div>
     </header>
 
@@ -2019,6 +2021,7 @@ export function render(root: HTMLElement, state: GameState, handlers: Handlers):
   root.querySelector('#push-stop')?.addEventListener('click', handlers.onPushStop);
   root.querySelector('#help')?.addEventListener('click', handlers.onHelp);
   root.querySelector('#restart')?.addEventListener('click', handlers.onRestart);
+  root.querySelector('#to-title')?.addEventListener('click', handlers.onTitle);
 
   const blog = root.querySelector('.blog');
   if (blog) blog.scrollTop = blog.scrollHeight;
@@ -2123,7 +2126,12 @@ async function copyShare(text: string): Promise<boolean> {
   }
 }
 
-function paintResult(host: HTMLElement, state: GameState, onRestart: () => void): void {
+function paintResult(
+  host: HTMLElement,
+  state: GameState,
+  onRestart: () => void,
+  onTitle: () => void,
+): void {
   if (!state.dead && !state.escaped) {
     host.hidden = true;
     host.className = '';
@@ -2140,11 +2148,13 @@ function paintResult(host: HTMLElement, state: GameState, onRestart: () => void)
       <div class="result__rows">${resultRows(state)}</div>
       <div class="result__actions">
         <button type="button" class="result__btn result__btn--again">다시 시작</button>
+        <button type="button" class="result__btn result__btn--title">타이틀</button>
         <button type="button" class="result__btn result__btn--share">결과 공유</button>
       </div>
     </div>`;
 
   host.querySelector('.result__btn--again')?.addEventListener('click', onRestart);
+  host.querySelector('.result__btn--title')?.addEventListener('click', onTitle);
   const share = host.querySelector<HTMLButtonElement>('.result__btn--share');
   const line = shareLine(state);
   share?.addEventListener('click', () => {
@@ -2187,12 +2197,117 @@ document.body.append(resultHost);
 
 let rng: Rng;
 let state: GameState;
+/** 타이틀에 머무는 동안 늦게 끝나는 연출이 보드를 다시 그리지 않게 한다. */
+let mode: 'title' | 'play' = 'title';
+let discardEl: HTMLElement | null = null;
 
 function snapHp(): HpSnap {
   return { hp: state.hp, maxHp: state.maxHp };
 }
 
+function dismissDiscard(): void {
+  discardEl?.remove();
+  discardEl = null;
+}
+
+function clearResult(): void {
+  resultHost.hidden = true;
+  resultHost.className = '';
+  resultHost.innerHTML = '';
+}
+
+function concealTutorial(): void {
+  tutHost.hidden = true;
+  tutHost.replaceChildren();
+}
+
+function haltFx(): void {
+  skipDeckFx();
+  skipHpFx();
+  skipFate(fateLayer);
+}
+
+function showTitle(): void {
+  mode = 'title';
+  dismissDiscard();
+  haltFx();
+  clearResult();
+  concealTutorial();
+  document.title = '2지선다';
+
+  root.innerHTML = `
+    <div class="title-screen">
+      <div class="title-card">
+        <h1 class="title-card__name" id="title-name">2지선다</h1>
+        <p class="title-card__sub">파편을 모아 탈출하거나, 저주에 깎여 죽는다.</p>
+        <div class="title-card__actions">
+          <button type="button" class="title-card__go" id="title-start">게임 시작</button>
+          <div class="title-card__quitcol">
+            <button type="button" class="title-card__quit" id="title-quit" data-role="quit">종료</button>
+            <p class="title-card__stuck" hidden>이 탭을 닫으면 끝이다.</p>
+          </div>
+        </div>
+      </div>
+    </div>`;
+
+  const startBtn = root.querySelector<HTMLButtonElement>('#title-start');
+  const quitBtn = root.querySelector<HTMLButtonElement>('#title-quit');
+  const stuck = root.querySelector<HTMLElement>('.title-card__stuck');
+
+  startBtn?.addEventListener('click', () => beginGame());
+  quitBtn?.addEventListener('click', () => {
+    window.close();
+    window.setTimeout(() => {
+      if (stuck) stuck.hidden = false;
+    }, 0);
+  });
+  startBtn?.focus();
+}
+
+function askDiscard(): void {
+  if (discardEl) return;
+  const host = document.createElement('div');
+  host.className = 'discard';
+  host.innerHTML = `
+    <div class="discard__card" role="dialog" aria-modal="true" aria-labelledby="discard-q">
+      <p class="discard__q" id="discard-q">이 판을 버릴까</p>
+      <div class="discard__actions">
+        <button type="button" class="discard__yes">버리기</button>
+        <button type="button" class="discard__no">남는다</button>
+      </div>
+    </div>`;
+  document.body.append(host);
+  discardEl = host;
+  host.querySelector('.discard__yes')?.addEventListener('click', () => {
+    showTitle();
+  });
+  host.querySelector('.discard__no')?.addEventListener('click', () => {
+    dismissDiscard();
+  });
+  host.addEventListener('click', (event) => {
+    if (event.target === host) dismissDiscard();
+  });
+  host.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') dismissDiscard();
+  });
+  host.querySelector<HTMLButtonElement>('.discard__yes')?.focus();
+}
+
+function requestTitle(): void {
+  if (state.dead || state.escaped) {
+    showTitle();
+    return;
+  }
+  askDiscard();
+}
+
+function beginGame(): void {
+  start();
+  if (tutorialUnseen()) tutorial.open();
+}
+
 function playAftermath(fromDeck: number, fromHp: HpSnap, extraChanges: string[] = []): void {
+  if (mode !== 'play') return;
   const last = state.records[state.records.length - 1];
   const changes = extraChanges.length ? extraChanges : (last?.changes ?? []);
   const deckBeats = beatsFromChanges(changes);
@@ -2202,6 +2317,7 @@ function playAftermath(fromDeck: number, fromHp: HpSnap, extraChanges: string[] 
   const rotWait = deckBeats.some((b) => b.vanish === 'rotburst') ? VANISH_FX.fanMs + VANISH_FX.holdMs : 0;
   if (rotWait > 0) {
     window.setTimeout(() => {
+      if (mode !== 'play') return;
       void playHpFx(hpLayer, root, fromHp, snapHp(), hpBeats, state.dead);
     }, rotWait);
   } else {
@@ -2210,9 +2326,9 @@ function playAftermath(fromDeck: number, fromHp: HpSnap, extraChanges: string[] 
 }
 
 function start(seed = String(Date.now())): void {
-  skipDeckFx();
-  skipHpFx();
-  skipFate(fateLayer);
+  mode = 'play';
+  dismissDiscard();
+  haltFx();
   rng = new Rng(seed);
   state = createGame(rng);
   const params = new URLSearchParams(location.search);
@@ -2233,12 +2349,13 @@ async function runFate(): Promise<void> {
   const fromDeck = state.deck.length;
   const fromHp = snapHp();
   const result = await playFate(fateLayer, fate.cards, fate.keep);
-  if (!result || !state.fate) return;
+  if (mode !== 'play' || !result || !state.fate) return;
   resolveFate(state, result.uids, rng);
   playAftermath(fromDeck, fromHp);
 }
 
 function draw(): void {
+  if (mode !== 'play') return;
   render(root, state, {
     onChoose: (side) => {
       const fromDeck = state.deck.length;
@@ -2293,10 +2410,18 @@ function draw(): void {
     },
     onHelp: () => tutorial.open(),
     onRestart: () => start(),
+    onTitle: () => requestTitle(),
   });
-  paintResult(resultHost, state, () => start());
+  paintResult(resultHost, state, () => start(), () => showTitle());
 }
 
-start();
-if (tutorialUnseen()) tutorial.open();
+document.addEventListener('keydown', (event) => {
+  if (mode !== 'title' || event.key !== 'Enter') return;
+  const target = event.target;
+  if (target instanceof HTMLElement && target.dataset.role === 'quit') return;
+  event.preventDefault();
+  beginGame();
+});
+
+showTitle();
 
