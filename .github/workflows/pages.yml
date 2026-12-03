@@ -2,7 +2,7 @@ name: Deploy GitHub Pages
 
 on:
   push:
-    branches: [claude/deckbuilding-roguelike-game-tvgj0l, cursor/title-screen-5e72]
+    branches: [claude/deckbuilding-roguelike-game-tvgj0l]
   workflow_dispatch:
 
 permissions:
